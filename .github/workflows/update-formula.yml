@@ -1,0 +1,149 @@
+name: Update Formula
+on:
+  workflow_dispatch:
+    inputs:
+      formula:
+        description: "Formula name (e.g., mcp-server-card-check)"
+        required: true
+        type: string
+      version:
+        description: "New version (e.g., 0.7.4)"
+        required: true
+        type: string
+      # For npm formulas — single URL + SHA
+      npm_package:
+        description: "npm package name (e.g., mcp-server-card-check)"
+        required: false
+        type: string
+      # For Rust binary formulas — per-platform SHAs
+      sha256_arm64_macos:
+        description: "SHA256 for aarch64-apple-darwin"
+        required: false
+        type: string
+      sha256_x86_macos:
+        description: "SHA256 for x86_64-apple-darwin"
+        required: false
+        type: string
+      sha256_x86_linux:
+        description: "SHA256 for x86_64-unknown-linux-gnu"
+        required: false
+        type: string
+
+# The formula lives in this repo, so the run's own token can commit it: no secret needed.
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update npm formula
+        if: inputs.npm_package != ''
+        run: |
+          F="Formula/${{ inputs.formula }}.rb"
+          V="${{ inputs.version }}"
+          PKG="${{ inputs.npm_package }}"
+
+          # The tag push that dispatches this run can land before `npm publish`,
+          # and curl without -f hashes npm's 404 page (sha256 c8d3eae1...). npm
+          # also lists a new version minutes before its tarball downloads
+          # (seen: listed at ~2 min, tarball at ~7). Wait until the
+          # tarball itself downloads, check npm's own integrity, and fail the run
+          # rather than commit a sha for bytes npm doesn't serve.
+          ATTEMPTS="${NPM_WAIT_ATTEMPTS:-30}"
+          WAIT="${NPM_WAIT_SECONDS:-30}"
+          META=""
+          for i in $(seq 1 "$ATTEMPTS"); do
+            if META=$(curl -fsS "https://registry.npmjs.org/${PKG}/${V}") &&
+               curl -fsSL "$(echo "$META" | jq -r '.dist.tarball')" -o "$RUNNER_TEMP/pkg.tgz"; then
+              break
+            fi
+            META=""
+            echo "Waiting for ${PKG}@${V} to download from npm (attempt ${i}/${ATTEMPTS})"
+            sleep "$WAIT"
+          done
+          if [ -z "$META" ]; then
+            echo "::error::${PKG}@${V} does not download from npm; formula left unchanged"
+            exit 1
+          fi
+          URL=$(echo "$META" | jq -r '.dist.tarball')
+          INTEGRITY=$(echo "$META" | jq -r '.dist.integrity')
+          GOT="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/pkg.tgz" | base64 | tr -d '\n')"
+          if [ "$GOT" != "$INTEGRITY" ]; then
+            echo "::error::${PKG}@${V} tarball does not match npm's integrity ($GOT vs $INTEGRITY)"
+            exit 1
+          fi
+          SHA=$(shasum -a 256 "$RUNNER_TEMP/pkg.tgz" | cut -d' ' -f1)
+
+          echo "Package: $PKG"
+          echo "Version: $V"
+          echo "URL: $URL"
+          echo "SHA256: $SHA"
+
+          # Update URL: npm's own tarball URL, the whole line (a version-only
+          # edit would keep an old path after a package is renamed).
+          sed -i "s|^  url \".*\"$|  url \"${URL}\"|" "$F"
+
+          # Update SHA256
+          sed -i "s/sha256 \"[a-f0-9]\{64\}\"/sha256 \"${SHA}\"/" "$F"
+
+          cat "$F"
+
+      - name: Update Rust binary formula
+        if: inputs.sha256_arm64_macos != ''
+        run: |
+          F="Formula/${{ inputs.formula }}.rb"
+          V="${{ inputs.version }}"
+
+          echo "Formula: $F"
+          echo "Version: $V"
+
+          # Update version line
+          sed -i "s/version \".*\"/version \"${V}\"/" "$F"
+
+          # Update version in all URLs
+          sed -i "s|/v[0-9]*\.[0-9]*\.[0-9]*/|/v${V}/|g" "$F"
+          sed -i "s|-[0-9]*\.[0-9]*\.[0-9]*-aarch64|-${V}-aarch64|g" "$F"
+          sed -i "s|-[0-9]*\.[0-9]*\.[0-9]*-x86_64|-${V}-x86_64|g" "$F"
+
+          # Update SHA256 values in order (arm64 mac, x86 mac, x86 linux)
+          python3 << 'PYEOF'
+          import re
+
+          with open("${{ inputs.formula }}" if False else "Formula/${{ inputs.formula }}.rb") as f:
+              content = f.read()
+
+          shas = [
+              "${{ inputs.sha256_arm64_macos }}",
+              "${{ inputs.sha256_x86_macos }}",
+              "${{ inputs.sha256_x86_linux }}"
+          ]
+
+          pattern = r'sha256 "[a-f0-9]{64}"'
+          matches = list(re.finditer(pattern, content))
+
+          # Replace in reverse order to preserve positions
+          for i in range(min(len(matches), len(shas)) - 1, -1, -1):
+              if shas[i]:
+                  m = matches[i]
+                  content = content[:m.start()] + f'sha256 "{shas[i]}"' + content[m.end():]
+
+          with open("Formula/${{ inputs.formula }}.rb", "w") as f:
+              f.write(content)
+          PYEOF
+
+          cat "$F"
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula/
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "${{ inputs.formula }} ${{ inputs.version }}"
+            git push
+          fi
