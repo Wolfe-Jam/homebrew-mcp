@@ -3,25 +3,25 @@ class RustMcpPreflight < Formula
   homepage "https://github.com/Wolfe-Jam/rust-mcp-preflight"
   # The release files carry a "v" in their names (rust-mcp-preflight-v0.2.4-…),
   # so the URLs are built from `version`: the tap's update only changes this line.
-  version "0.2.4"
+  version "0.2.5"
   license "MIT"
 
   on_macos do
     on_arm do
       url "https://github.com/Wolfe-Jam/rust-mcp-preflight/releases/download/v#{version}/rust-mcp-preflight-v#{version}-aarch64-apple-darwin.tar.gz"
-      sha256 "a66e984217ce8c2cca9ae7f670d01df26c0e0552221e3b098c57adc255965446"
+      sha256 "51c7c2d187403c388e119a536fcb8edaad480665bad7acdf5c190e3a8fc62ac4"
     end
 
     on_intel do
       url "https://github.com/Wolfe-Jam/rust-mcp-preflight/releases/download/v#{version}/rust-mcp-preflight-v#{version}-x86_64-apple-darwin.tar.gz"
-      sha256 "271316e717e454bef5706c81b54151ff817ec73b79b52fa3658acb2091dcb1b8"
+      sha256 "7bc53867f114dd639b6bde8b00bf48f12ddc0f180ac7bf1518b4fa151ea79bcc"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/Wolfe-Jam/rust-mcp-preflight/releases/download/v#{version}/rust-mcp-preflight-v#{version}-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "3350c6d37b7d7618126d128a83eeba955aae0bfa8df9bb3439a2965e78c9bcd9"
+      sha256 "b0bd2672e72babadaa663d99b084ca426805a2e3d41ae04425b1de2f49ce9de4"
     end
   end
 
